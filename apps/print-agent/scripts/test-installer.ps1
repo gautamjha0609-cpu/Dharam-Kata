@@ -136,6 +136,29 @@ if ($code15 -eq 0) { $p15 += "installer reported success although the program fi
 foreach ($l in @("$desktop\$name.lnk", "$startMenu\$name.lnk")) { if (Test-Path $l) { $p15 += "a shortcut to a missing program was left: $l" } }
 Add-Result "15 antivirus deletes the program right after install" $p15
 
+# 21 the installer must never crash while starting on a PC that does not have this version yet (it did, now and then: System.dll).
+# Started many times with /dk-selftest, which runs the whole start-up and then stops without changing anything.
+$appKeys = @()
+$null = Install $Installer
+Get-ChildItem $unKey | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -like "$name*" } | ForEach-Object { $appKeys += "HKCU:\Software\$($_.PSChildName)" }
+Uninstall-Clean
+$p21 = @()
+if ($appKeys.Count -ne 1) { $p21 += "could not find the installer's own registry key for this test" }
+else {
+  $bad = 0; $runs = 150
+  foreach ($i in 1..$runs) {
+    Remove-Item $appKeys[0] -Recurse -Force -ErrorAction SilentlyContinue
+    $p = Start-Process -FilePath $Installer -ArgumentList "/S", "/dk-selftest" -PassThru
+    $null = $p.Handle                                            # needed to read the exit code later
+    if (-not $p.WaitForExit(60000)) { $p.Kill(); $bad++ } elseif ($p.ExitCode -ne 0) { $bad++ }
+    if (Test-Path $exe) { $p21 += "the self-test installed the program"; break }
+    if ($bad -ge 3) { $runs = $i; break }                        # proven broken: no need to go on
+  }
+  Remove-Item $appKeys[0] -Recurse -Force -ErrorAction SilentlyContinue
+  if ($bad -gt 0) { $p21 += "the installer crashed or hung in $bad of $runs starts" }
+}
+Add-Result "21 installer start-up never crashes (first install, many starts)" $p21
+
 # ---- an OLDER version is removed completely and the new one installs ----------------------------------------------------------
 if ($OldInstaller -and (Test-Path $OldInstaller)) {
   Uninstall-Clean; Uninstall-Old

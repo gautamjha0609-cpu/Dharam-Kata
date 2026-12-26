@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, session, shell, Tray } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, powerMonitor, session, shell, Tray } from "electron";
 import { hostname, release } from "node:os";
 import { join } from "node:path";
 import { isPdfPrinter, isVirtualPrinter, renderCalibrationHtml, renderHtml, ticketPreset } from "@dk/print-template";
@@ -8,6 +8,7 @@ import { ElectronPrinter } from "./electron-printer";
 import { HttpApi, HttpError, pair, type AgentState } from "./http-api";
 import { DirectApi, DirectUnavailable, Router, infoSignature, type PingInfo } from "./direct-api";
 import { machineId, newSeed } from "./machine-id";
+import { DailyRefresh } from "./daily-refresh";
 import { logFilePath, logLine } from "./logger";
 import { FileJournal, clearToken, loadConfig, loadToken, saveConfig, saveToken } from "./store";
 import { ScaleManager, type ScaleConfig } from "./scale/manager";
@@ -240,6 +241,19 @@ async function checkWeights() {
   }
 }
 
+/**
+ * Once a day (and when the PC wakes from sleep): a new signal connection and one full heartbeat, so a PC that sat unused for a long
+ * time cannot stay "offline" because something went stale without saying so.
+ */
+function refreshLink(reason: string) {
+  if (!api) return;
+  note(`Connection refreshed (${reason})`);
+  lastInfo = ""; // send the full details again
+  // exactly one heartbeat: the new connection sends it when it has joined (onListening). Without a signal connection to renew
+  // (website route) it is sent here.
+  if (!scaleHost?.reconnect()) void heartbeat().then(() => drainJobs());
+}
+
 /** Every 5 s, but only when signals cannot arrive (website route, or the signal channel is down): then it works exactly as before. */
 async function poll() {
   if (eventMode()) return;
@@ -366,6 +380,9 @@ if (hasLock) {
     // Without the signal channel (blocked network, website route) it reports every 30 s, as before.
     loop(async () => { if (!eventMode()) await heartbeat(); }, HEARTBEAT_MS, false);
     void heartbeat().then(() => poll());
+    const daily = new DailyRefresh(() => refreshLink("daily check"));
+    setInterval(() => daily.check(), 10 * 60_000); // only looks at the clock; nothing is sent until a day has passed
+    powerMonitor.on("resume", () => { setTimeout(() => refreshLink("PC woke up"), 15_000); }); // give the network time to come back
   });
   app.on("second-instance", showWindow);
   app.on("activate", showWindow);

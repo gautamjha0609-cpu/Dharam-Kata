@@ -2,7 +2,27 @@
 ; Before anything is copied, EVERY earlier Dharam Kata Print Agent (any version, old or new naming) is removed by force: its programs are closed, its
 ; folders, shortcuts, start-up entries and uninstall entries deleted. We never run an old uninstaller (it can be missing, damaged or hang forever).
 ; The user's own data (pairing, settings, backups) is in other folders and is never touched.
+; 0. Crash fix (System.dll, "c0000005", now and then, only on a first install of a version). When the registry has no install folder yet,
+; the packaging tool's own script (multiUser.nsh, setInstallModePerUser) looks one up by reading 16 KB from a ~100 byte text, which Windows
+; stops when the memory behind it is not readable. That lookup's result is thrown away anyway (the folder is always the one below), so we
+; write it first and the faulty lines are never reached. Scenario 21 of the installer test matrix checks this.
+!macro preInit
+  !ifndef BUILD_UNINSTALLER ; (that pass runs on the build PC only)
+    ReadRegStr $0 HKCU "Software\${APP_GUID}" InstallLocation
+    ${If} $0 == ""
+      WriteRegStr HKCU "Software\${APP_GUID}" InstallLocation "$LOCALAPPDATA\Programs\${APP_FILENAME}"
+    ${EndIf}
+  !endif
+!macroend
+
 !macro customInit
+  ; test matrix only (/dk-selftest): everything the installer does while starting up has run; stop before anything is changed
+  ${StdUtils.TestParameter} $R9 "dk-selftest"
+  ${If} $R9 == "true"
+    SetErrorLevel 0
+    Quit
+  ${EndIf}
+
   ; every program folder of every version. A program that was just closed keeps its files locked for a moment (Windows releases them only
   ; after all its processes have ended), so close + delete is repeated until no folder is left (at most ~10 s).
   StrCpy $4 0

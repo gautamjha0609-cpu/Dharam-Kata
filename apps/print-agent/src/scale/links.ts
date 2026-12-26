@@ -160,6 +160,13 @@ export class ScaleHost implements LinkFactory {
     this.signalCfg = next;
     void this.listenRaw();
   }
+  /** A brand-new signal connection (daily refresh, PC woke from sleep): a connection that died quietly is replaced. */
+  reconnect(): boolean {
+    if (!this.signalCfg) return false;
+    this.listening = false; // the new join then counts as "(re)connected"
+    void this.listenRaw();
+    return true;
+  }
   private async listenRaw() {
     await this.run(this.signalCfg ? `window.dkSignal(${this.signalCfg})` : "window.dkSignal(null)").catch(() => {});
   }
