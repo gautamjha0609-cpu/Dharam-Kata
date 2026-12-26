@@ -1,16 +1,22 @@
 # Keeps the Supabase project awake. Free-tier projects are paused after about a week without activity.
-# Add two repository secrets: SUPABASE_URL (https://<ref>.supabase.co) and SUPABASE_PUBLISHABLE_KEY.
+# No repository secrets needed: the address and the publishable key are public (every browser that opens the website gets them).
+# The call runs a real database function with a dummy credential, so the database is touched and nothing is read or changed:
+# the expected answer is 401 "unauthenticated" (PT401). Anything else fails the run.
 name: keep-supabase-awake
 on:
   schedule:
-    - cron: "17 3 */2 * *"
+    - cron: "17 3 * * *"  # one call a day
   workflow_dispatch:
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping the database API
+      - name: Ping the database
         run: |
-          curl --fail --silent --show-error --max-time 30 \
-            -H "apikey: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}" \
-            "${{ secrets.SUPABASE_URL }}/rest/v1/" -o /dev/null
+          answer=$(curl --silent --show-error --max-time 30 --retry 3 -X POST \
+            -H "apikey: sb_publishable_rk9VRhXlaKzQR0_J3v95Ng_QcK_Ntz-" \
+            -H "content-type: application/json" \
+            -d '{"p_token":"keepalive"}' \
+            "https://qgiskpkgdtufiglsxvfd.supabase.co/rest/v1/rpc/dka_ping")
+          echo "$answer"
+          echo "$answer" | grep -q '"PT401"'
