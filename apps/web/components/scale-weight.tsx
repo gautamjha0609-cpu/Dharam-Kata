@@ -6,7 +6,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useApp } from "@/lib/app-context";
 import { friendlyError } from "@/lib/errors";
-import { isPcOnline, usePcCheck } from "@/lib/pc-check";
 
 const SCALE_ERRORS: Record<string, string> = {
   unstable: "The weight is not steady. Wait until the vehicle stops moving, then tap Detect weight again.",
@@ -24,23 +23,25 @@ const SCALE_ERRORS: Record<string, string> = {
 };
 
 export interface ScaleReading { id: string; kg: number; at: string }
-interface SiteScale { available: boolean; online: boolean; lastSeen: string | null; pc: string | null }
+interface SiteScale { available: boolean; pc: string | null }
 
-/** Is there a weighing scale for this site (and is its PC there)? The PC is asked when the page opens and on "Check vehicle". */
+/**
+ * Is there a weighing scale for this site? Only a read of what is saved: the printer PC is not contacted until the button is tapped
+ * (a PC that is off then gives the "did not answer in time" message).
+ */
 export function useSiteScale(siteId: string): SiteScale | null {
   const { org } = useApp();
   const [s, setS] = useState<SiteScale | null>(null);
   const load = useCallback(async () => {
     if (!org || !siteId) return;
-    const { data } = await supabase().from("print_agents").select("label,status,approval,scale,last_heartbeat_at")
+    const { data } = await supabase().from("print_agents").select("label,status,approval,scale")
       .eq("organization_id", org.organization_id).eq("site_id", siteId).eq("status", "active");
-    const rows = (data ?? []) as { label: string; approval: string | null; scale: { enabled?: boolean } | null; last_heartbeat_at: string | null }[];
+    const rows = (data ?? []) as { label: string; approval: string | null; scale: { enabled?: boolean } | null }[];
     const a = rows.find((r) => (r.approval ?? "approved") === "approved" && r.scale?.enabled);
-    setS(a ? { available: true, online: false, lastSeen: a.last_heartbeat_at, pc: a.label } : { available: false, online: false, lastSeen: null, pc: null });
+    setS(a ? { available: true, pc: a.label } : { available: false, pc: null });
   }, [org, siteId]);
-  useEffect(() => { void load(); }, [load]);
-  const { askedAt } = usePcCheck(org?.organization_id, siteId, () => void load());
-  return s ? { ...s, online: s.available && isPcOnline(s.lastSeen, askedAt) } : s;
+  useEffect(() => { setS(null); void load(); }, [load]);
+  return s;
 }
 
 /**
@@ -89,13 +90,11 @@ export function DetectWeight({ siteId, onWeight, disabled }: { siteId: string; o
   if (!scale?.available) return null;
   return (
     <>
-      <button type="button" className="btn-navy shrink-0 whitespace-nowrap" disabled={disabled || state.k === "reading" || !scale.online} onClick={detect}
-        title={scale.online ? `Reads the steady weight from the scale on ${scale.pc}` : `${scale.pc} is offline`} aria-live="polite">
+      <button type="button" className="btn-navy shrink-0 whitespace-nowrap" disabled={disabled || state.k === "reading"} onClick={detect}
+        title={`Reads the steady weight from the scale on ${scale.pc}`} aria-live="polite">
         {state.k === "reading" ? "Reading…" : "⚖ Detect weight"}
       </button>
-      {(state.k === "error" || !scale.online) && (
-        <p className="basis-full text-sm text-red-700" role="alert">{state.k === "error" ? state.msg : `The printer PC with the scale (${scale.pc}) is offline. Type the weight, or start the PC / Print Agent.`}</p>
-      )}
+      {state.k === "error" && <p className="basis-full text-sm text-red-700" role="alert">{state.msg}</p>}
     </>
   );
 }
